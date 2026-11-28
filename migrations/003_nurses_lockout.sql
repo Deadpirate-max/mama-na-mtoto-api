@@ -1,0 +1,7 @@
+-- 003_nurses_lockout.sql
+BEGIN;
+
+ALTER TABLE nurses ADD COLUMN IF NOT EXISTS pin_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE nurses ADD COLUMN IF NOT EXISTS lock_until   TIMESTAMPTZ;
+
+COMMIT;

@@ -301,9 +301,18 @@ const updateAlert = async (req, res) => {
       }
     }
 
+    const acknowledgedAt = status === "acknowledged" ? new Date() : null;
+    const resolvedAt = status === "resolved" ? new Date() : null;
+
     const result = await pool.query(
-      `UPDATE alerts SET status = $1, outcome = COALESCE($2, outcome), resolved_at = CASE WHEN $1 = 'resolved' THEN NOW() ELSE resolved_at END WHERE id = $3 RETURNING *`,
-      [status, outcome || null, id],
+      `UPDATE alerts
+     SET status          = $1,
+         outcome         = COALESCE($2, outcome),
+         acknowledged_at = COALESCE($3, acknowledged_at),
+         resolved_at     = COALESCE($4, resolved_at)
+   WHERE id = $5
+   RETURNING *`,
+      [status, outcome || null, acknowledgedAt, resolvedAt, id],
     );
 
     if (result.rows.length === 0) {
@@ -317,10 +326,6 @@ const updateAlert = async (req, res) => {
         `UPDATE alerts SET acknowledged_at = NOW() WHERE id = $1`,
         [id],
       );
-    } else if (status === "resolved") {
-      await pool.query(`UPDATE alerts SET resolved_at = NOW() WHERE id = $1`, [
-        id,
-      ]);
     }
 
     res.json({ success: true, data: alert });
