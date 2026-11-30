@@ -2,24 +2,27 @@ const pool = require("../db/pool");
 
 const escalateUnacknowledgedAlerts = async () => {
   try {
-    // Find critical alerts older than 30 mins that are still open
     const { rows } = await pool.query(`
       SELECT a.id, a.symptom, m.facility_code 
       FROM alerts a
       JOIN mothers m ON a.mother_id = m.id
       WHERE a.status = 'open' 
       AND a.severity = 'critical' 
-      AND a.fired_at < NOW() - INTERVAL '30 minutes'
+      AND a.fired_at < NOW() - INTERVAL '1 minute'
+      AND (a.outcome IS NULL OR a.outcome != 'escalated_to_admin')
     `);
+
+    if (rows.length > 0) {
+      console.log(
+        `🔍 [ESCALATION JOB] Found ${rows.length} unacknowledged critical alert(s).`,
+      );
+    }
 
     for (const alert of rows) {
       console.log(
-        `🚨 ESCALATION: Alert ${alert.id} unacknowledged for 30 mins. Notifying Facility Admin for ${alert.facility_code}`,
+        `🚨 ESCALATION: Alert ${alert.id} unacknowledged for 1 min. Notifying Facility Admin for ${alert.facility_code}`,
       );
 
-      // TODO: Send an SMS to the facility admin here using Africa's Talking.
-
-      // Mark as escalated so we don't spam them every minute
       await pool.query(
         `UPDATE alerts SET outcome = 'escalated_to_admin' WHERE id = $1`,
         [alert.id],
@@ -30,5 +33,6 @@ const escalateUnacknowledgedAlerts = async () => {
   }
 };
 
-// Run every 5 minutes
-setInterval(escalateUnacknowledgedAlerts, 5 * 60 * 1000);
+setInterval(escalateUnacknowledgedAlerts, 15 * 1000);
+
+module.exports = escalateUnacknowledgedAlerts;
