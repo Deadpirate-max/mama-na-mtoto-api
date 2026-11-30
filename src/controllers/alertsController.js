@@ -259,6 +259,7 @@ const getAllAlerts = async (req, res) => {
       message: alert.message || alert.symptom,
       severity: alert.severity,
       status: alert.status,
+      outcome: alert.outcome,
       alertType: alert.alert_type,
       nursePhone: alert.nurse_phone ? decrypt(alert.nurse_phone) : null,
       partnerPhone: alert.partner_phone ? decrypt(alert.partner_phone) : null,
