@@ -368,15 +368,15 @@ const createMother = asyncHandler(async (req, res) => {
         nurse_entered, mother_entered, field_conflicts,
         facility_name, facility_code, age, weeks_pregnant_at_registration,
         registration_date, edd, lmp_date, gravida, para, blood_group, address, conditions,
-        nurse_name, nurse_phone, terms_accepted_at,
+        nurse_name, nurse_phone, nurse_id, terms_accepted_at, 
         created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 
         $12::jsonb, $13::jsonb, $14::jsonb, $15, $16, $17::int, $18::int,
         $19::date, $20::date, $21::date, 
         $22, $23, $24, $25, $26::jsonb,
-        $27, $28,
-        NOW(), NOW()
+        $27, $28, $29, 
+        NOW(), NOW(), NOW()
       )
             ON CONFLICT (phone_hash) DO UPDATE SET
         name           = EXCLUDED.name,
@@ -384,6 +384,7 @@ const createMother = asyncHandler(async (req, res) => {
         facility_code  = EXCLUDED.facility_code,
         nurse_name     = EXCLUDED.nurse_name,
         nurse_phone    = EXCLUDED.nurse_phone,
+        nurse_id       = EXCLUDED.nurse_id,
         partner_name   = EXCLUDED.partner_name,  
         partner_phone  = EXCLUDED.partner_phone, 
         edd            = COALESCE(EXCLUDED.edd, mothers.edd),
