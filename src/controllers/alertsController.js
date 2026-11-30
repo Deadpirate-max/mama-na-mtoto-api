@@ -237,6 +237,12 @@ const getAllAlerts = async (req, res) => {
       params.push(req.facilityFilter);
     }
 
+    // ENFORCE NURSE ISOLATION
+    if (req.nurse.role === "nurse") {
+      query += ` AND m.nurse_id = $${params.length + 1}`;
+      params.push(req.nurse.id);
+    }
+
     query +=
       " ORDER BY COALESCE(a.fired_at, a.created_at, NOW()) DESC LIMIT 100";
 

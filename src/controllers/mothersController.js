@@ -419,6 +419,7 @@ const createMother = asyncHandler(async (req, res) => {
       conditionsJson,
       finalNurseName,
       finalNursePhone,
+      finalNurseId,
     ],
   );
 
@@ -635,6 +636,14 @@ const getMotherById = asyncHandler(async (req, res) => {
     );
   }
 
+  if (req.nurse.role === "nurse" && rows[0].nurse_id !== req.nurse.id) {
+    throw new ApiError(
+      403,
+      "Unauthorized to view this patient",
+      errorCodes.FORBIDDEN,
+    );
+  }
+
   const data = await buildMotherResponse(rows[0]);
   res.status(200).json({ success: true, data });
   await logAction({
@@ -653,9 +662,16 @@ const getAllMothers = asyncHandler(async (req, res) => {
   let query = "SELECT * FROM mothers WHERE deleted_at IS NULL";
   const params = [];
 
+  // 1. Facility Filter
   if (req.facilityFilter) {
     query += " AND UPPER(TRIM(facility_code)) = UPPER(TRIM($1))";
     params.push(req.facilityFilter);
+  }
+
+  // 2. Nurse Filter (Only show their own patients)
+  if (req.nurse.role === "nurse") {
+    query += ` AND nurse_id = $${params.length + 1}`;
+    params.push(req.nurse.id);
   }
 
   query += " ORDER BY created_at DESC";
@@ -695,6 +711,12 @@ const searchMothers = asyncHandler(async (req, res) => {
       `UPPER(TRIM(facility_code)) = UPPER(TRIM($${params.length + 1}))`,
     );
     params.push(req.facilityFilter);
+  }
+
+  // 2. Nurse Filter
+  if (req.nurse.role === "nurse") {
+    conditions.push(`nurse_id = $${params.length + 1}`);
+    params.push(req.nurse.id);
   }
 
   if (q) {
