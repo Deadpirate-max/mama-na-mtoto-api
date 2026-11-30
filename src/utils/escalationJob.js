@@ -1,6 +1,8 @@
 const pool = require("../db/pool");
 
 const escalateUnacknowledgedAlerts = async () => {
+  console.log("⏱️ [ESCALATION JOB] Running check for unacknowledged alerts...");
+
   try {
     const { rows } = await pool.query(`
       SELECT a.id, a.symptom, m.facility_code 
@@ -20,9 +22,8 @@ const escalateUnacknowledgedAlerts = async () => {
 
     for (const alert of rows) {
       console.log(
-        `🚨 ESCALATION: Alert ${alert.id} unacknowledged for 1 min. Notifying Facility Admin for ${alert.facility_code}`,
+        `🚨 ESCALATION: Alert ${alert.id} unacknowledged for 1 min. Escalating...`,
       );
-
       await pool.query(
         `UPDATE alerts SET outcome = 'escalated_to_admin' WHERE id = $1`,
         [alert.id],
