@@ -16,6 +16,15 @@ exports.requireMotherAuth = (req, res, next) => {
       token,
       process.env.JWT_SECRET || "mama_na_mtoto_secret_2026",
     );
+    if (decoded.typ !== "mother") {
+      return next(
+        new ApiError(
+          401,
+          "Access denied: Invalid token type.",
+          errorCodes.UNAUTHORIZED,
+        ),
+      );
+    }
     req.mother = decoded;
     next();
   } catch (err) {

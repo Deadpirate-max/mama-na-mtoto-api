@@ -801,6 +801,13 @@ const uploadProfilePhoto = async (req, res) => {
 const updatePhoto = asyncHandler(async (req, res) => {
   const { phone } = req.params;
   const normalizedPhone = normalizePhone(phone);
+  if (req.mother && req.mother.phone !== normalizedPhone) {
+    throw new ApiError(
+      403,
+      "Unauthorized to modify this profile",
+      errorCodes.FORBIDDEN,
+    );
+  }
   const phoneHash = hashForSearch(normalizedPhone);
   const { photo } = req.body;
 
@@ -819,6 +826,13 @@ const updatePhoto = asyncHandler(async (req, res) => {
 const removePartner = asyncHandler(async (req, res) => {
   const { phone } = req.params;
   const normalizedPhone = normalizePhone(phone);
+  if (req.mother && req.mother.phone !== normalizedPhone) {
+    throw new ApiError(
+      403,
+      "Unauthorized to modify this profile",
+      errorCodes.FORBIDDEN,
+    );
+  }
   const phoneHash = hashForSearch(normalizedPhone);
 
   await pool.query(
@@ -830,22 +844,17 @@ const removePartner = asyncHandler(async (req, res) => {
 });
 
 const deleteMother = asyncHandler(async (req, res) => {
-  const { phone } = req.params;
-  const normalizedPhone = normalizePhone(phone);
-  const phoneHash = hashForSearch(normalizedPhone);
+  if (!req.mother || !req.mother.phone) {
+    throw new ApiError(401, "Authentication required");
+  }
 
-  // Soft delete: Mark as deleted, anonymize PII, and free up the phone hash
+  const phoneHash = hashForSearch(normalizePhone(req.mother.phone));
+
   const result = await pool.query(
     `UPDATE mothers 
      SET 
-       deleted_at = NOW(),
-       name = 'Deleted User',
-       id_number = NULL,
-       partner_name = NULL,
-       partner_phone = NULL,
-       photo_data = NULL,
-       profile_photo_url = NULL,
-       phone_hash = CONCAT(phone_hash, '_deleted_', EXTRACT(EPOCH FROM NOW()))
+       deletion_requested_at = NOW(),
+       updated_at = NOW()
      WHERE phone_hash = $1 AND deleted_at IS NULL 
      RETURNING id`,
     [phoneHash],
@@ -855,21 +864,51 @@ const deleteMother = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Mother not found or already deleted");
   }
 
-  res.json({ success: true, message: "Account anonymized and deleted." });
+  res.json({
+    success: true,
+    message:
+      "Account deletion requested. You have 7 days to contact support if this was a mistake. After 7 days, your data will be anonymized.",
+  });
 });
+
 const savePushToken = asyncHandler(async (req, res) => {
   const { phone } = req.params;
   const { token } = req.body;
-  const phoneHash = hashForSearch(normalizePhone(phone));
+  const normalizedPhone = normalizePhone(phone);
 
-  await pool.query(
-    "UPDATE mothers SET push_token = $1, updated_at = NOW() WHERE phone_hash = $2 AND deleted_at IS NULL",
+  if (req.mother && req.mother.phone !== normalizedPhone) {
+    throw new ApiError(
+      403,
+      "Unauthorized to modify this profile",
+      errorCodes.FORBIDDEN,
+    );
+  }
+
+  // Ensure a token was actually provided
+  if (!token) {
+    throw new ApiError(
+      400,
+      "Push token is required",
+      errorCodes.VALIDATION_ERROR,
+    );
+  }
+
+  const phoneHash = hashForSearch(normalizedPhone);
+
+  const result = await pool.query(
+    "UPDATE mothers SET push_token = $1, updated_at = NOW() WHERE phone_hash = $2 AND deleted_at IS NULL RETURNING id",
     [token, phoneHash],
   );
 
-  res.json({ success: true });
-});
+  if (result.rows.length === 0) {
+    throw new ApiError(404, "Mother profile not found", errorCodes.NOT_FOUND);
+  }
 
+  res.json({
+    success: true,
+    message: "Push token saved successfully",
+  });
+});
 module.exports = {
   createMother,
   updateMother,

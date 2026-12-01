@@ -16,6 +16,13 @@ exports.authenticate = async (req, res, next) => {
     }
     const token = authHeader.substring(7);
     const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded.typ !== "nurse" || !decoded.nurseId) {
+      return res.status(401).json({
+        success: false,
+        error:
+          "Access denied: Invalid token type. Please log in through the nurse portal.",
+      });
+    }
     const nurseId = decoded.nurseId || decoded.id || decoded.sub; // accept all conventions
 
     if (!nurseId) {
@@ -48,7 +55,7 @@ exports.authenticate = async (req, res, next) => {
       phone: nurse.phone,
       role: nurse.role,
       facility: nurse.facility_code,
-      facility_code: nurse.facility_code, // alias for compat
+      facility_code: nurse.facility_code,
     };
     next();
   } catch (err) {

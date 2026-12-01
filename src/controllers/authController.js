@@ -113,7 +113,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
   );
   const isNewUser = motherCheck.rows.length === 0;
 
-  const token = jwt.sign({ phone, isNewUser }, JWT_SECRET, {
+  const token = jwt.sign({ phone, isNewUser, typ: "mother" }, JWT_SECRET, {
     expiresIn: "30d",
   });
 

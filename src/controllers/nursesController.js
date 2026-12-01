@@ -112,7 +112,12 @@ const nurseLogin = asyncHandler(async (req, res) => {
   };
 
   const token = jwt.sign(
-    { nurseId: nurse.id, role: nurse.role, facility_code: nurse.facility_code },
+    {
+      nurseId: nurse.id,
+      role: nurse.role,
+      facility_code: nurse.facility_code,
+      typ: "nurse",
+    }, // <-- ADD typ HERE
     JWT_SECRET,
     { expiresIn: "12h" },
   );
