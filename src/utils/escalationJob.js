@@ -10,7 +10,7 @@ const escalateUnacknowledgedAlerts = async () => {
       JOIN mothers m ON a.mother_id = m.id
       WHERE a.status = 'open' 
       AND a.severity = 'critical' 
-      AND a.fired_at < NOW() - INTERVAL '30 minutes'
+      AND a.fired_at < NOW() - INTERVAL '1 minutes'
       AND (a.outcome IS NULL OR a.outcome != 'escalated_to_admin')
     `);
 
@@ -34,6 +34,6 @@ const escalateUnacknowledgedAlerts = async () => {
   }
 };
 
-setInterval(escalateUnacknowledgedAlerts, 5 * 60 * 1000);
+setInterval(escalateUnacknowledgedAlerts, 15 * 1000);
 
 module.exports = escalateUnacknowledgedAlerts;
