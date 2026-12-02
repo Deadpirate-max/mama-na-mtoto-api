@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const { encrypt, decrypt, hashForSearch } = require("../utils/encryption");
 const { asyncHandler } = require("../utils/asyncHandler");
 const { ApiError, errorCodes } = require("../utils/ApiError");
+const AfricasTalking = require("africastalking");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error("JWT_SECRET is not set");
@@ -11,36 +12,36 @@ if (!JWT_SECRET) throw new Error("JWT_SECRET is not set");
 // HELPER: Normalize phone numbers to +254...
 const normalizePhone = (phone) => {
   if (!phone) return phone;
-
-  // 1. Remove all non-numeric characters (spaces, dashes, parentheses)
   let p = phone.toString().replace(/\D/g, "");
-
-  // 2. Handle all Kenyan formats
   if (p.startsWith("254")) {
-    // Already has country code (e.g., 254712345678)
+    // Already has country code
   } else if (p.startsWith("0")) {
-    // Starts with 0 (e.g., 0712345678 or 0114701038) -> convert to 254...
     p = "254" + p.substring(1);
   } else if (p.length === 9 && (p.startsWith("7") || p.startsWith("1"))) {
-    // 9 digits starting with 7 or 1 (e.g., 712345678 or 114701038) -> add 254
     p = "254" + p;
   }
-
-  // 3. Validate and return
   if (p.length === 12) {
     return "+" + p;
   }
-
-  // Fallback for other international formats
   if (!phone.startsWith("+")) return "+" + phone;
   return phone;
 };
 
+// Initialize Africa's Talking once
+let sms = null;
+try {
+  const AT = AfricasTalking({
+    apiKey: process.env.AT_API_KEY,
+    username: process.env.AT_USERNAME,
+  });
+  sms = AT.SMS;
+} catch (e) {
+  console.warn("⚠️ Africa's Talking not initialized. Check .env variables.");
+}
+
 // ── 1. Login (All Roles) ───────────────────────────────────────────────────
 const nurseLogin = asyncHandler(async (req, res) => {
   const { phone, pin } = req.body;
-
-  // Normalize before hashing
   const normalizedPhone = normalizePhone(phone);
   const phoneHash = hashForSearch(normalizedPhone);
 
@@ -62,6 +63,7 @@ const nurseLogin = asyncHandler(async (req, res) => {
       errorCodes.FORBIDDEN,
     );
   }
+
   if (nurse.lock_until && new Date() < new Date(nurse.lock_until)) {
     throw new ApiError(
       403,
@@ -70,16 +72,12 @@ const nurseLogin = asyncHandler(async (req, res) => {
   }
 
   const isValidPin = await bcrypt.compare(pin.toString(), nurse.pin_hash);
-  if (!isValidPin) {
-    throw new ApiError(401, "Invalid credentials", errorCodes.UNAUTHORIZED);
-  }
 
+  // 🚨 FIXED: Lockout Logic
   if (!isValidPin) {
-    // Increment attempts
     const attempts = (nurse.pin_attempts || 0) + 1;
     if (attempts >= 5) {
-      // Lock for 15 minutes
-      const lockTime = new Date(Date.now() + 15 * 60 * 1000);
+      const lockTime = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
       await pool.query(
         "UPDATE nurses SET pin_attempts = $1, lock_until = $2 WHERE id = $3",
         [attempts, lockTime, nurse.id],
@@ -117,7 +115,7 @@ const nurseLogin = asyncHandler(async (req, res) => {
       role: nurse.role,
       facility_code: nurse.facility_code,
       typ: "nurse",
-    }, // <-- ADD typ HERE
+    },
     JWT_SECRET,
     { expiresIn: "12h" },
   );
@@ -125,55 +123,12 @@ const nurseLogin = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { token, user: safeNurse } });
 });
 
-// ── 2. Create Account (Super Admin or Facility Admin) ─────────────────────
-const createNurse = asyncHandler(async (req, res) => {
-  const { name, phone, email, facilityCode, role } = req.body;
-
-  const assignedRole = req.nurse.role === "super_admin" ? role : "nurse";
-  const assignedFacility =
-    req.nurse.role === "super_admin" ? facilityCode : req.nurse.facility;
-
-  if (!assignedFacility) {
-    throw new ApiError(
-      400,
-      "Facility code is required",
-      errorCodes.VALIDATION_ERROR,
-    );
-  }
-
-  // Normalize before hashing/encrypting
-  const normalizedPhone = normalizePhone(phone);
-  const phoneHash = hashForSearch(normalizedPhone);
-
-  const salt = await bcrypt.genSalt(10);
-  const defaultPinHash = await bcrypt.hash("1234", salt);
-
-  await pool.query(
-    `INSERT INTO nurses (
-      name, phone, phone_hash, email, facility_code, role, pin_hash, status
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')`,
-    [
-      encrypt(name),
-      encrypt(normalizedPhone),
-      phoneHash,
-      email || null,
-      assignedFacility,
-      assignedRole,
-      defaultPinHash,
-    ],
-  );
-
-  res
-    .status(201)
-    .json({ success: true, message: "Account created. Default PIN is 1234." });
-});
-
-// ── 3. Invite Nurse (Facility Admin Method) ───────────────────────────────
+// ── 2. Invite Nurse (Facility Admin Method) ───────────────────────────────
 const inviteNurse = asyncHandler(async (req, res) => {
   const { phone, facilityCode, role } = req.body;
   const assignedFacility =
     facilityCode || req.nurse.facility || req.nurse.facility_code;
-  const finalRole = role || "nurse"; // Default to nurse if not provided
+  const finalRole = role || "nurse";
 
   if (!assignedFacility) {
     throw new ApiError(
@@ -199,10 +154,27 @@ const inviteNurse = asyncHandler(async (req, res) => {
     ],
   );
 
-  res.json({ success: true, message: "Invitation sent" });
+  // SEND THE SMS
+  if (sms) {
+    // UPDATE THIS URL when you deploy the final dashboard
+    const registrationUrl = `https://mama-na-mtoto-care-y5i9-six.vercel.app/register?token=${inviteToken}`;
+    const message = `Mama na Mtoto+: You have been invited to join the clinical team at ${assignedFacility}. Click here to set up your account and PIN: ${registrationUrl}`;
+
+    try {
+      await sms.send({
+        to: [normalizedPhone],
+        message: message,
+      });
+      console.log(`✅ Invite SMS sent to ${normalizedPhone}`);
+    } catch (smsError) {
+      console.error("❌ Failed to send invite SMS:", smsError.message);
+    }
+  }
+
+  res.json({ success: true, message: "Invitation sent successfully" });
 });
 
-// ── 4. Register from Invitation (Public Route) ────────────────────────────
+// ── 3. Register from Invitation (Public Route) ────────────────────────────
 const registerFromInvitation = asyncHandler(async (req, res) => {
   const { token } = req.params;
   const { name, nationalId, kncNumber, email, pin } = req.body;
@@ -237,7 +209,7 @@ const registerFromInvitation = asyncHandler(async (req, res) => {
   });
 });
 
-// ── 5. Get Nurses by Facility (Admin View) ────────────────────────────────
+// ── 4. Get Nurses by Facility (Admin View) ────────────────────────────────
 const getNursesByFacility = asyncHandler(async (req, res) => {
   let facilityCode = req.nurse.facility;
 
@@ -270,10 +242,11 @@ const getNursesByFacility = asyncHandler(async (req, res) => {
 
   res.json({ success: true, data: safeNurses });
 });
-// ── 6. Change PIN ─────────────────────────────────────────────────────────
+
+// ── 5. Change PIN ─────────────────────────────────────────────────────────
 const changePin = asyncHandler(async (req, res) => {
   const { currentPin, newPin } = req.body;
-  const nurseId = req.nurse.id; // 👈 Securely grabbed from the JWT token
+  const nurseId = req.nurse.id;
 
   if (!/^\d{4}$/.test(newPin)) {
     throw new ApiError(
@@ -283,7 +256,6 @@ const changePin = asyncHandler(async (req, res) => {
     );
   }
 
-  // 1. Get current PIN hash
   const { rows } = await pool.query(
     "SELECT pin_hash FROM nurses WHERE id = $1",
     [nurseId],
@@ -292,13 +264,11 @@ const changePin = asyncHandler(async (req, res) => {
     throw new ApiError(404, "User not found", errorCodes.NOT_FOUND);
   }
 
-  // 2. Verify the current PIN
   const isValid = await bcrypt.compare(currentPin.toString(), rows[0].pin_hash);
   if (!isValid) {
     throw new ApiError(401, "Incorrect current PIN", errorCodes.UNAUTHORIZED);
   }
 
-  // 3. Hash and save the new PIN
   const salt = await bcrypt.genSalt(10);
   const newPinHash = await bcrypt.hash(newPin.toString(), salt);
 
@@ -310,10 +280,9 @@ const changePin = asyncHandler(async (req, res) => {
   res.json({ success: true, message: "PIN updated successfully" });
 });
 
-// ── EXPORTS (Must match imports in routes) ────────────────────────────────
+// ── EXPORTS ───────────────────────────────────────────────────────────────
 module.exports = {
   nurseLogin,
-  createNurse,
   changePin,
   inviteNurse,
   registerFromInvitation,
