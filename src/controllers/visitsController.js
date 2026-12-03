@@ -110,33 +110,23 @@ exports.createVisit = asyncHandler(async (req, res) => {
     console.warn("Could not auto-calculate gestation week:", e.message);
   }
 
-  // Auto-compute NEXT visit
   let computedNextWeek = null;
 
-  // 🚨 FIX 1: Prioritize the date selected by the nurse (finalNextAppointment)
+  //  1. Prioritize the date selected by the nurse in the UI
   let computedNextAppointment = finalNextAppointment || nextAppointment || null;
 
   if (finalWeek !== null && finalWeek !== undefined) {
-    computedNextWeek = getNextAncWeek(finalWeek);
+    // 2. Safely calculate the next visit week (typically +4 weeks, max week 40)
+    computedNextWeek = Math.min(40, finalWeek + 4);
+  }
 
-    // If nurse didn't pick a date, calculate it
-    if (computedNextWeek && !computedNextAppointment) {
-      // 🚨 FIX 2: Bulletproof millisecond math to prevent timezone/future-year bugs
-      const msInWeek = 7 * 24 * 60 * 60 * 1000;
-
-      if (motherLmp) {
-        const lmp = new Date(motherLmp);
-        const targetDate = new Date(
-          lmp.getTime() + computedNextWeek * msInWeek,
-        );
-        computedNextAppointment = targetDate.toISOString().split("T")[0];
-      } else if (regDate && weeksAtReg) {
-        const rDate = new Date(regDate);
-        const weeksDiff = computedNextWeek - weeksAtReg;
-        const targetDate = new Date(rDate.getTime() + weeksDiff * msInWeek);
-        computedNextAppointment = targetDate.toISOString().split("T")[0];
-      }
-    }
+  //  3. If the nurse didn't pick a date, default to exactly 28 days from the visit date
+  if (!computedNextAppointment) {
+    const visitDateObj = visitDate ? new Date(visitDate) : new Date();
+    const targetDate = new Date(
+      visitDateObj.getTime() + 28 * 24 * 60 * 60 * 1000,
+    );
+    computedNextAppointment = targetDate.toISOString().split("T")[0];
   }
 
   const result = await pool.query(
