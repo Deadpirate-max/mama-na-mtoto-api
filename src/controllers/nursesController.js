@@ -174,6 +174,48 @@ const inviteNurse = asyncHandler(async (req, res) => {
   res.json({ success: true, message: "Invitation sent successfully" });
 });
 
+// ── 2b. Create Account (Direct, No SMS) ───────────────────────────────────
+const createNurse = asyncHandler(async (req, res) => {
+  const { name, phone, email, facilityCode, role } = req.body;
+
+  const assignedRole = req.nurse.role === "super_admin" ? role : "nurse";
+  const assignedFacility =
+    req.nurse.role === "super_admin" ? facilityCode : req.nurse.facility;
+
+  if (!assignedFacility) {
+    throw new ApiError(
+      400,
+      "Facility code is required",
+      errorCodes.VALIDATION_ERROR,
+    );
+  }
+
+  const normalizedPhone = normalizePhone(phone);
+  const phoneHash = hashForSearch(normalizedPhone);
+
+  const salt = await bcrypt.genSalt(10);
+  const defaultPinHash = await bcrypt.hash("1234", salt);
+
+  await pool.query(
+    `INSERT INTO nurses (
+      name, phone, phone_hash, email, facility_code, role, pin_hash, status
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')`,
+    [
+      encrypt(name),
+      encrypt(normalizedPhone),
+      phoneHash,
+      email || null,
+      assignedFacility,
+      assignedRole,
+      defaultPinHash,
+    ],
+  );
+
+  res
+    .status(201)
+    .json({ success: true, message: "Account created. Default PIN is 1234." });
+});
+
 // ── 3. Register from Invitation (Public Route) ────────────────────────────
 const registerFromInvitation = asyncHandler(async (req, res) => {
   const { token } = req.params;
@@ -284,6 +326,7 @@ const changePin = asyncHandler(async (req, res) => {
 module.exports = {
   nurseLogin,
   changePin,
+  createNurse,
   inviteNurse,
   registerFromInvitation,
   getNursesByFacility,
