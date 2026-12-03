@@ -1,6 +1,6 @@
 const pool = require("../db/pool");
 const { asyncHandler } = require("../utils/asyncHandler");
-const { getNextAncWeek, getDateForWeek } = require("../utils/ancSchedule");
+const { getNextAncWeek } = require("../utils/ancSchedule");
 const { logAction } = require("../services/auditService");
 
 // ── Clinical validation ───────────────────────────────────────────────
@@ -67,9 +67,12 @@ exports.createVisit = asyncHandler(async (req, res) => {
     recordedBy,
   } = req.body;
 
-  //  Auto-calculate current gestation week
+  // Auto-calculate current gestation week
   let finalWeek = scheduledWeek;
   let motherLmp = null;
+  let regDate = null;
+  let weeksAtReg = null;
+
   try {
     const m = await pool.query(
       "SELECT lmp_date, weeks_pregnant_at_registration, registration_date FROM mothers WHERE id = $1",
@@ -78,6 +81,8 @@ exports.createVisit = asyncHandler(async (req, res) => {
     if (m.rows.length > 0) {
       const mother = m.rows[0];
       motherLmp = mother.lmp_date;
+      regDate = mother.registration_date;
+      weeksAtReg = mother.weeks_pregnant_at_registration;
       const visitD = visitDate ? new Date(visitDate) : new Date();
 
       if ((finalWeek === null || finalWeek === undefined) && mother.lmp_date) {
@@ -91,9 +96,9 @@ exports.createVisit = asyncHandler(async (req, res) => {
         mother.registration_date &&
         mother.weeks_pregnant_at_registration
       ) {
-        const regDate = new Date(mother.registration_date);
+        const rDate = new Date(mother.registration_date);
         const weeksSinceReg = Math.floor(
-          (visitD.getTime() - regDate.getTime()) / (7 * 24 * 60 * 60 * 1000),
+          (visitD.getTime() - rDate.getTime()) / (7 * 24 * 60 * 60 * 1000),
         );
         finalWeek = Math.min(
           42,
@@ -107,26 +112,29 @@ exports.createVisit = asyncHandler(async (req, res) => {
 
   // Auto-compute NEXT visit
   let computedNextWeek = null;
-  let computedNextAppointment = nextAppointment || null;
+
+  // 🚨 FIX 1: Prioritize the date selected by the nurse (finalNextAppointment)
+  let computedNextAppointment = finalNextAppointment || nextAppointment || null;
 
   if (finalWeek !== null && finalWeek !== undefined) {
     computedNextWeek = getNextAncWeek(finalWeek);
 
     // If nurse didn't pick a date, calculate it
     if (computedNextWeek && !computedNextAppointment) {
+      // 🚨 FIX 2: Bulletproof millisecond math to prevent timezone/future-year bugs
+      const msInWeek = 7 * 24 * 60 * 60 * 1000;
+
       if (motherLmp) {
-        // Base it on LMP
-        computedNextAppointment = getDateForWeek(motherLmp, computedNextWeek);
-      } else if (
-        mother.registration_date &&
-        mother.weeks_pregnant_at_registration
-      ) {
-        // Fallback: Base it on registration date + weeks pregnant
-        const regDate = new Date(mother.registration_date);
-        const weeksDiff =
-          computedNextWeek - mother.weeks_pregnant_at_registration;
-        regDate.setDate(regDate.getDate() + weeksDiff * 7);
-        computedNextAppointment = regDate.toISOString().split("T")[0];
+        const lmp = new Date(motherLmp);
+        const targetDate = new Date(
+          lmp.getTime() + computedNextWeek * msInWeek,
+        );
+        computedNextAppointment = targetDate.toISOString().split("T")[0];
+      } else if (regDate && weeksAtReg) {
+        const rDate = new Date(regDate);
+        const weeksDiff = computedNextWeek - weeksAtReg;
+        const targetDate = new Date(rDate.getTime() + weeksDiff * msInWeek);
+        computedNextAppointment = targetDate.toISOString().split("T")[0];
       }
     }
   }
@@ -162,6 +170,7 @@ exports.createVisit = asyncHandler(async (req, res) => {
       recordedBy || "Nurse",
     ],
   );
+
   await logAction({
     userId: req.nurse.id,
     role: req.nurse.role,
@@ -171,6 +180,7 @@ exports.createVisit = asyncHandler(async (req, res) => {
     details: { facility_code: req.nurse.facility_code },
     ip: req.ip,
   });
+
   res.status(201).json({
     success: true,
     data: {
@@ -184,6 +194,7 @@ exports.createVisit = asyncHandler(async (req, res) => {
 exports.updateVisit = asyncHandler(async (req, res) => {
   const { id, number } = req.params;
   const updates = req.body;
+
   const allowed = [
     "visit_date",
     "attended",
@@ -195,16 +206,30 @@ exports.updateVisit = asyncHandler(async (req, res) => {
     "urine_glucose",
     "fetal_heart_rate",
     "next_appointment",
-    "finalNextAppointment",
+    "finalNextAppointment", // Frontend may send this
     "notes",
     "recorded_by",
   ];
-  const keys = Object.keys(updates).filter((k) => allowed.includes(k));
-  if (keys.length === 0) {
+
+  // Map `finalNextAppointment` to the actual DB column `next_appointment`
+  const filteredUpdates = {};
+  for (const key of allowed) {
+    if (updates[key] !== undefined) {
+      if (key === "finalNextAppointment") {
+        filteredUpdates["next_appointment"] = updates[key];
+      } else {
+        filteredUpdates[key] = updates[key];
+      }
+    }
+  }
+
+  const dbKeys = Object.keys(filteredUpdates);
+  if (dbKeys.length === 0) {
     return res.status(400).json({ success: false, error: "No valid fields" });
   }
-  const setClause = keys.map((k, i) => `"${k}" = $${i + 1}`).join(", ");
-  const values = keys.map((k) => updates[k]);
+
+  const setClause = dbKeys.map((k, i) => `"${k}" = $${i + 1}`).join(", ");
+  const values = dbKeys.map((k) => filteredUpdates[k]);
   values.push(id, number);
 
   const result = await pool.query(
