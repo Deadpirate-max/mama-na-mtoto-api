@@ -3,7 +3,7 @@ require("dotenv").config();
 const app = require("./app");
 const pool = require("./db/pool");
 require("./utils/escalationJob");
-require("./utils/appointmentRemainderJob");
+require("./utils/appointmentReminderJob");
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
 
