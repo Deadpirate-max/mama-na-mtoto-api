@@ -2,7 +2,7 @@ const pool = require("../db/pool");
 const { ApiError, errorCodes } = require("../utils/ApiError");
 const { asyncHandler } = require("../utils/asyncHandler");
 const { encrypt, decrypt, hashForSearch } = require("../utils/encryption");
-const AfricasTalking = require("africastalking");
+
 
 // ── Phone normalization helper (needed by getAllAlertsForMother) ──────────
 const normalizePhone = (phone) => {
@@ -157,20 +157,18 @@ const createDangerAlert = asyncHandler(async (req, res) => {
     let smsSent = false;
 
     if (recipients.length > 0 && sms) {
+       if (recipients.length > 0) {
       const smsText =
         `MAMA NA MTOTO+ ALERT 🚨\n` +
         `Patient: ${decryptedMotherName || phone}\n` +
         `Symptom: ${message}\n` +
         `Severity: ${severity?.toUpperCase()}\n` +
-        `Please respond IMMEDIATELY.\n` +
-        `Mama na Mtoto+`;
+        `Please respond IMMEDIATELY.\n`;
 
-      try {
-        await sms.send({ to: recipients, message: smsText });
-        smsSent = true;
-      } catch (smsError) {
-        console.error("SMS send failed:", smsError.message);
+      for (const recipient of recipients) {
+        await sendSms(recipient, smsText);
       }
+      smsSent = true;
     }
 
     // Send WhatsApp (non-blocking)
