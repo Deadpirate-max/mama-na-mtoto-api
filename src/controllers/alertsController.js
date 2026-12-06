@@ -3,7 +3,6 @@ const { ApiError, errorCodes } = require("../utils/ApiError");
 const { asyncHandler } = require("../utils/asyncHandler");
 const { encrypt, decrypt, hashForSearch } = require("../utils/encryption");
 
-
 // ── Phone normalization helper (needed by getAllAlertsForMother) ──────────
 const normalizePhone = (phone) => {
   if (!phone) return phone;
@@ -156,8 +155,7 @@ const createDangerAlert = asyncHandler(async (req, res) => {
 
     let smsSent = false;
 
-    if (recipients.length > 0 && sms) {
-       if (recipients.length > 0) {
+    if (recipients.length > 0) {
       const smsText =
         `MAMA NA MTOTO+ ALERT 🚨\n` +
         `Patient: ${decryptedMotherName || phone}\n` +
@@ -165,10 +163,18 @@ const createDangerAlert = asyncHandler(async (req, res) => {
         `Severity: ${severity?.toUpperCase()}\n` +
         `Please respond IMMEDIATELY.\n`;
 
+      // Loop through nurse and partner and send SMS using our new service
       for (const recipient of recipients) {
         await sendSms(recipient, smsText);
       }
       smsSent = true;
+      try {
+        console.log(
+          `✅ Danger alert SMS sent to ${recipients.length} recipient(s) for mother ${decryptedMotherName}`,
+        );
+      } catch (smsError) {
+        console.error("SMS send failed:", smsError.message);
+      }
     }
 
     // Send WhatsApp (non-blocking)

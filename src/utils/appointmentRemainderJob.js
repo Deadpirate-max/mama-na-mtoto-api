@@ -49,6 +49,6 @@ const sendAppointmentReminders = async () => {
 
 // Run once a day at 8:00 AM (0 8 * * *).
 // For testing, change to every minute: setInterval(sendAppointmentReminders, 60 * 1000);
-setInterval(sendAppointmentReminders, 24 * 60 * 60 * 1000);
+setInterval(sendAppointmentReminders, 30 * 1000);
 
 module.exports = sendAppointmentReminders;
