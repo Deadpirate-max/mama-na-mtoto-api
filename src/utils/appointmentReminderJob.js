@@ -1,6 +1,6 @@
 const pool = require("../db/pool");
 const { sendSms } = require("../services/smsService");
-const { decrypt } = require("./encryption");
+const { decrypt } = require("../utils/encryption");
 
 const sendAppointmentReminders = async () => {
   try {
