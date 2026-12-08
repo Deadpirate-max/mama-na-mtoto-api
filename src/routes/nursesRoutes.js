@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const pool = require("../db/pool");
 const { authenticate, requireRole } = require("../middleware/chvAuth");
 const {
   nurseLogin,
@@ -7,7 +8,7 @@ const {
   inviteNurse,
   registerFromInvitation,
   getNursesByFacility,
-  changePin, // 👈 ADD THIS LINE
+  changePin,
 } = require("../controllers/nursesController");
 
 // Public
