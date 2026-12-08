@@ -142,10 +142,10 @@ const createDangerAlert = asyncHandler(async (req, res) => {
 
     const decryptedMotherName = decrypt(mother.name);
     const decryptedNursePhone = mother.nurse_phone
-      ? decrypt(mother.nurse_phone)
+      ? normalizePhone(decrypt(mother.nurse_phone))
       : null;
     const decryptedPartnerPhone = mother.partner_phone
-      ? decrypt(mother.partner_phone)
+      ? normalizePhone(decrypt(mother.partner_phone))
       : null;
 
     // 1. SAVE TO DATABASE FIRST
