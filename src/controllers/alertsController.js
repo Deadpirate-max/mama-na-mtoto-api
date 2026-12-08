@@ -3,6 +3,7 @@ const { ApiError, errorCodes } = require("../utils/ApiError");
 const { asyncHandler } = require("../utils/asyncHandler");
 const { encrypt, decrypt, hashForSearch } = require("../utils/encryption");
 const { sendPushToFacilityAdmin } = require("../services/pushService");
+const { sendSms } = require("../services/smsService");
 
 // ── Phone normalization helper (needed by getAllAlertsForMother) ──────────
 const normalizePhone = (phone) => {
@@ -115,14 +116,14 @@ const createDangerAlert = asyncHandler(async (req, res) => {
   const { phone, message, severity, alert_type } = req.body;
 
   try {
-    // 1. LOOKUP USING PHONE HASH
     const normalizedPhone = normalizePhone(phone);
     const phoneHash = hashForSearch(phone);
     const { rows } = await pool.query(
       `SELECT m.id, m.name, m.nurse_name, m.nurse_phone,
        COALESCE(m.partner_name, '') as partner_name,
        COALESCE(m.partner_phone, '') as partner_phone,
-       COALESCE(m.facility_name, '') as facility_name
+       COALESCE(m.facility_name, '') as facility_name,
+       COALESCE(m.facility_code, '') as facility_code
         FROM mothers m
         WHERE m.phone_hash = $1`,
       [phoneHash],
@@ -139,7 +140,6 @@ const createDangerAlert = asyncHandler(async (req, res) => {
       });
     }
 
-    //  2. DECRYPT PII BEFORE SENDING SMS
     const decryptedMotherName = decrypt(mother.name);
     const decryptedNursePhone = mother.nurse_phone
       ? decrypt(mother.nurse_phone)
@@ -148,6 +148,25 @@ const createDangerAlert = asyncHandler(async (req, res) => {
       ? decrypt(mother.partner_phone)
       : null;
 
+    // 1. SAVE TO DATABASE FIRST
+    const insertRes = await pool.query(
+      `INSERT INTO alerts
+       (mother_id, mother_phone, symptom, severity, alert_type, nurse_phone, partner_phone, sms_sent, status, fired_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) RETURNING id`,
+      [
+        mother.id,
+        encrypt(phone),
+        message,
+        severity,
+        alert_type,
+        mother.nurse_phone,
+        mother.partner_phone,
+        false,
+        "open",
+      ],
+    );
+
+    // 2. SEND NOTIFICATIONS
     const recipients = [];
     if (decryptedNursePhone && decryptedNursePhone.length > 8)
       recipients.push(decryptedNursePhone);
@@ -164,21 +183,18 @@ const createDangerAlert = asyncHandler(async (req, res) => {
         `Severity: ${severity?.toUpperCase()}\n` +
         `Please respond IMMEDIATELY.\n`;
 
-      // Loop through nurse and partner and send SMS using our new service
       for (const recipient of recipients) {
         await sendSms(recipient, smsText);
       }
       smsSent = true;
-      try {
-        console.log(
-          `✅ Danger alert SMS sent to ${recipients.length} recipient(s) for mother ${decryptedMotherName}`,
-        );
-      } catch (smsError) {
-        console.error("SMS send failed:", smsError.message);
-      }
+
+      // Update the alert to show SMS was sent
+      await pool.query("UPDATE alerts SET sms_sent = TRUE WHERE id = $1", [
+        insertRes.rows[0].id,
+      ]);
     }
 
-    // Send WhatsApp (non-blocking)
+    // 3. WHATSAPP & PUSH
     if (decryptedNursePhone) {
       sendWhatsAppAlert(decryptedNursePhone, {
         motherName: decryptedMotherName || phone,
@@ -192,27 +208,9 @@ const createDangerAlert = asyncHandler(async (req, res) => {
       });
     }
 
-    // 3. ENCRYPT PII BEFORE SAVING TO ALERTS TABLE
-    await pool.query(
-      `INSERT INTO alerts
-       (mother_id, mother_phone, symptom, severity, alert_type, nurse_phone, partner_phone, sms_sent, status, fired_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())`,
-      [
-        mother.id,
-        encrypt(phone), // Store encrypted phone
-        message,
-        severity,
-        alert_type,
-        mother.nurse_phone, // Already encrypted in DB
-        mother.partner_phone, // Already encrypted in DB
-        smsSent,
-        "open",
-      ],
-    );
     if (severity === "critical") {
-      const facilityCode = mother.facility_code || "unknown";
       sendPushToFacilityAdmin(
-        facilityCode,
+        mother.facility_code,
         "🚨 CRITICAL ALERT",
         `Mother ${decryptedMotherName} reported: ${message}`,
         "/alerts",
