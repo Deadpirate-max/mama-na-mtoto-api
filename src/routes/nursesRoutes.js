@@ -36,5 +36,15 @@ router.get(
   requireRole(["super_admin", "facility_admin"]),
   getNursesByFacility,
 );
-
+router.put("/push-subscription", authenticate, async (req, res) => {
+  try {
+    await pool.query("UPDATE nurses SET push_subscription = $1 WHERE id = $2", [
+      req.body.subscription,
+      req.nurse.id,
+    ]);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false });
+  }
+});
 module.exports = router;

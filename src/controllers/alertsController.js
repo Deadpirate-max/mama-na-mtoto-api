@@ -2,6 +2,7 @@ const pool = require("../db/pool");
 const { ApiError, errorCodes } = require("../utils/ApiError");
 const { asyncHandler } = require("../utils/asyncHandler");
 const { encrypt, decrypt, hashForSearch } = require("../utils/encryption");
+const { sendPushToFacilityAdmin } = require("../services/pushService");
 
 // ── Phone normalization helper (needed by getAllAlertsForMother) ──────────
 const normalizePhone = (phone) => {
@@ -208,6 +209,15 @@ const createDangerAlert = asyncHandler(async (req, res) => {
         "open",
       ],
     );
+    if (severity === "critical") {
+      const facilityCode = mother.facility_code || "unknown";
+      sendPushToFacilityAdmin(
+        facilityCode,
+        "🚨 CRITICAL ALERT",
+        `Mother ${decryptedMotherName} reported: ${message}`,
+        "/alerts",
+      );
+    }
 
     res.json({
       success: true,
