@@ -38,13 +38,24 @@ router.get(
 );
 router.put("/push-subscription", authenticate, async (req, res) => {
   try {
-    await pool.query("UPDATE nurses SET push_subscription = $1 WHERE id = $2", [
-      req.body.subscription,
-      req.nurse.id,
-    ]);
+    const { subscription } = req.body;
+    const nurseId = req.nurse?.id;
+
+    if (!subscription || !nurseId) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Missing subscription or user ID" });
+    }
+
+    await pool.query(
+      "UPDATE nurses SET push_subscription = $1::jsonb WHERE id = $2::int",
+      [JSON.stringify(subscription), nurseId],
+    );
+
     res.json({ success: true });
   } catch (err) {
-    res.status(500).json({ success: false });
+    console.error("Failed to save push subscription:", err);
+    res.status(500).json({ success: false, error: "Database error" });
   }
 });
 module.exports = router;
