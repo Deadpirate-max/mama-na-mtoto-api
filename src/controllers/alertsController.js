@@ -113,7 +113,7 @@ const testSendSms = asyncHandler(async (req, res) => {
 });
 // ── Create Danger Alert ────────────────────────────────────────────────────
 const createDangerAlert = asyncHandler(async (req, res) => {
-  const { phone, message, severity, alert_type } = req.body;
+  const { phone, message, severity, alert_type, client_op_id } = req.body;
 
   try {
     const normalizedPhone = normalizePhone(phone);
@@ -151,8 +151,10 @@ const createDangerAlert = asyncHandler(async (req, res) => {
     // 1. SAVE TO DATABASE FIRST
     const insertRes = await pool.query(
       `INSERT INTO alerts
-       (mother_id, mother_phone, symptom, severity, alert_type, nurse_phone, partner_phone, sms_sent, status, fired_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) RETURNING id`,
+       (mother_id, mother_phone, symptom, severity, alert_type, nurse_phone, partner_phone, sms_sent, status, fired_at, client_op_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW(), $10)
+       ON CONFLICT (client_op_id) DO NOTHING
+       RETURNING id`,
       [
         mother.id,
         encrypt(phone),
@@ -163,8 +165,17 @@ const createDangerAlert = asyncHandler(async (req, res) => {
         mother.partner_phone,
         false,
         "open",
+        client_op_id || null,
       ],
     );
+    // Check if the insert was successful or if it was a duplicate
+    const isDuplicate = insertRes.rows.length === 0;
+    if (isDuplicate) {
+      console.log(
+        `⚠️ Duplicate alert detected (op_id: ${client_op_id}). Skipping notifications.`,
+      );
+      return res.json({ success: true, message: "Alert already processed" });
+    }
 
     // 2. SEND NOTIFICATIONS
     const recipients = [];
